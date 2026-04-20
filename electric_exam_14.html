@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>전기기능사 배선 연습 - 14번 유형</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:'Malgun Gothic',sans-serif;background:#f0f0ec;user-select:none;}
+#topbar{display:flex;align-items:center;gap:6px;padding:6px 10px;background:#fff;border-bottom:1px solid #ddd;flex-wrap:wrap;}
+#topbar h1{font-size:13px;font-weight:700;color:#222;margin-right:4px;}
+#topbar button{padding:4px 9px;font-size:11px;border:1px solid #bbb;border-radius:4px;background:#fff;cursor:pointer;}
+#topbar button:hover{background:#eee;}
+#topbar button.active{background:#333;color:#fff;border-color:#333;}
+#topbar button.danger{border-color:#c33;color:#c33;}
+#topbar select{padding:4px 6px;font-size:11px;border:1px solid #bbb;border-radius:4px;}
+#topbar label{font-size:11px;color:#555;}
+#status{padding:3px 10px;font-size:11px;background:#f8f8f0;border-bottom:1px solid #ccc;color:#666;min-height:20px;}
+#status.ok{background:#f0fff0;border-color:#4a4;color:#282;}
+#status.err{background:#fff0f0;border-color:#c44;color:#822;}
+#main{display:flex;overflow:hidden;height:calc(100vh - 56px);}
+#canvasWrap{flex:1;overflow:auto;background:#c8c8c0;}
+canvas{display:block;}
+#side{width:190px;min-width:190px;background:#fff;border-left:1px solid #ddd;overflow-y:auto;padding:8px;font-size:11px;}
+#side h3{font-size:11px;font-weight:700;margin:0 0 4px;color:#333;border-bottom:1px solid #eee;padding-bottom:3px;}
+.sbox{background:#f8f8f8;border:1px solid #ddd;border-radius:3px;padding:5px;margin-bottom:6px;line-height:1.8;color:#444;font-size:10px;}
+.sbox b{color:#222;}
+#wireList{max-height:320px;overflow-y:auto;margin-top:2px;}
+.witem{display:flex;align-items:center;gap:3px;padding:2px 3px;border-radius:2px;font-size:10px;border-bottom:1px solid #f0f0f0;cursor:pointer;}
+.witem:hover{background:#f5f5f5;}
+.witem.wsel{background:#e8e8e8;}
+.wdel{cursor:pointer;color:#e55;padding:0 2px;font-weight:bold;margin-left:auto;}
+</style>
+</head>
+<body>
+<div id="topbar">
+  <h1>⚡ 전기기능사 배선 연습 — 14번 유형</h1>
+  <label>선색:
+    <select id="colorSel">
+      <option value="#996600">갈색(코일)</option>
+      <option value="#222222" selected>검정(공통N)</option>
+      <option value="#888888">회색</option>
+      <option value="#188018">녹색(출력)</option>
+      <option value="#ccaa00">노랑</option>
+      <option value="#dd6600">주황(S상)</option>
+      <option value="#cc2020">빨강(R상)</option>
+      <option value="#1055cc">파랑(제어)</option>
+    </select>
+  </label>
+  <button id="modeWire" class="active" onclick="setMode('wire')">✏️ 결선모드</button>
+  <button id="modeMove" onclick="setMode('move')">✋ 경유점이동</button>
+  <button onclick="undoWire()">↩ 되돌리기</button>
+  <button onclick="clearAll()" class="danger">🗑 전체삭제</button>
+  <button onclick="checkCircuit()">✅ 검사</button>
+  <button onclick="saveAnswer()" style="background:#2563eb;color:#fff;border-color:#2563eb;">💾 정답저장</button>
+  <input type="file" id="loadFile" accept=".json" style="display:none" onchange="loadAnswer(this)">
+  <button onclick="document.getElementById('loadFile').click()" style="background:#059669;color:#fff;border-color:#059669;">📂 정답불러오기</button>
+</div>
+<div id="status"></div>
+<div id="main">
+  <div id="canvasWrap"><canvas id="c"></canvas></div>
+  <div id="side">
+    <h3>선택 핀</h3>
+    <div class="sbox" id="pinInfo">핀을 클릭하세요</div>
+    <h3>부품 배치 (14번)</h3>
+    <div class="sbox">
+      <b>윗줄 (좌→우)</b><br>F : 4핀<br>MCCB : 6핀<br>EOCR : 12핀<br>X2 : 8핀<br>X1 : 8핀<br>
+      <br><b>아랫줄 (좌→우)</b><br>T2 : 8핀<br>T1 : 8핀<br>MC1 : 12핀<br>MC2 : 12핀
+    </div>
+    <h3>핀번호 안내</h3>
+    <div class="sbox">
+      <b>EOCR / MC1 / MC2</b><br>상단: 1 2 3 4 5 6<br>하단: 7 8 9 10 11 12<br><br>
+      <b>8핀 (X, T 등)</b><br>상단 좌→우: 6 5 4 3<br>하단 좌→우: 7 8 1 2
+    </div>
+    <div id="scoreBox" class="sbox" style="display:none"></div>
+    <h3>결선 목록</h3>
+    <div id="wireList"><span style="color:#bbb">없음</span></div>
+  </div>
+</div>
+<script>
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+const PW=1200,PH=800;
+canvas.width=PW;canvas.height=PH;
+
+let mode='wire',selPin=null,drawingPts=[],mousePos={x:0,y:0};
+let wires=[],selWire=-1,dragPt=null;
+const pins=[];
+
+function pin(id,label,x,y,desc){pins.push({id,label,x,y,desc});}
+
+// 14번 유형 배치 기준 좌표 설정
+const TB5X=100, TB5Y=55, TG=24;
+const ROW1Y=195, ROW2Y=430;
+const G12=22, G8=24;
+
+// 단자대 (상/하)
+for(let i=1;i<=10;i++) pin('TB5_'+i,''+i,TB5X+(i-1)*TG+12,TB5Y+18,'TB5 '+i);
+for(let i=11;i<=20;i++) pin('TB5_'+i,''+i,TB5X+260+(i-11)*TG+12,TB5Y+18,'TB5 '+i);
+
+// 윗줄 (F - MCCB - EOCR - X2 - X1)
+const FX=100, FY=ROW1Y-5;
+pin('F_1','1',FX+13,FY+16,'퓨즈 1');pin('F_2','2',FX+37,FY+16,'퓨즈 2');
+pin('F_3','3',FX+13,FY+78,'퓨즈 3');pin('F_4','4',FX+37,FY+78,'퓨즈 4');
+
+const MX=180, MY=ROW1Y;
+pin('MCCB_1','1',MX+13,MY+16,'MCCB 1');pin('MCCB_2','2',MX+39,MY+16,'MCCB 2');pin('MCCB_3','3',MX+65,MY+16,'MCCB 3');
+pin('MCCB_4','4',MX+13,MY+54,'MCCB 4');pin('MCCB_5','5',MX+39,MY+54,'MCCB 5');pin('MCCB_6','6',MX+65,MY+54,'MCCB 6');
+
+const EX=285, EY=ROW1Y;
+for(let i=1;i<=6;i++) pin('EOCR_'+i,''+i,EX+(i-1)*G12+11,EY+16,'EOCR '+i);
+for(let i=7;i<=12;i++) pin('EOCR_'+i,''+i,EX+(i-7)*G12+11,EY+64,'EOCR '+i);
+
+const X2X=435, X2Y=ROW1Y;
+pin('X2_6','6',X2X+12,X2Y+16,'X2 6');pin('X2_5','5',X2X+G8+12,X2Y+16,'X2 5');pin('X2_4','4',X2X+2*G8+12,X2Y+16,'X2 4');pin('X2_3','3',X2X+3*G8+12,X2Y+16,'X2 3');
+pin('X2_7','7',X2X+12,X2Y+72,'X2 7');pin('X2_8','8',X2X+G8+12,X2Y+72,'X2 8');pin('X2_1','1',X2X+2*G8+12,X2Y+72,'X2 1');pin('X2_2','2',X2X+3*G8+12,X2Y+72,'X2 2');
+
+const X1X=545, X1Y=ROW1Y;
+pin('X1_6','6',X1X+12,X1Y+16,'X1 6');pin('X1_5','5',X1X+G8+12,X1Y+16,'X1 5');pin('X1_4','4',X1X+2*G8+12,X1Y+16,'X1 4');pin('X1_3','3',X1X+3*G8+12,X1Y+16,'X1 3');
+pin('X1_7','7',X1X+12,X1Y+72,'X1 7');pin('X1_8','8',X1X+G8+12,X1Y+72,'X1 8');pin('X1_1','1',X1X+2*G8+12,X1Y+72,'X1 1');pin('X1_2','2',X1X+3*G8+12,X1Y+72,'X1 2');
+
+// 아랫줄 (T2 - T1 - MC1 - MC2)
+const T2X=100, T2Y=ROW2Y;
+pin('T2_6','6',T2X+12,T2Y+16,'T2 6');pin('T2_5','5',T2X+G8+12,T2Y+16,'T2 5');pin('T2_4','4',T2X+2*G8+12,T2Y+16,'T2 4');pin('T2_3','3',T2X+3*G8+12,T2Y+16,'T2 3');
+pin('T2_7','7',T2X+12,T2Y+72,'T2 7');pin('T2_8','8',T2X+G8+12,T2Y+72,'T2 8');pin('T2_1','1',T2X+2*G8+12,T2Y+72,'T2 1');pin('T2_2','2',T2X+3*G8+12,T2Y+72,'T2 2');
+
+const T1X=210, T1Y=ROW2Y;
+pin('T1_6','6',T1X+12,T1Y+16,'T1 6');pin('T1_5','5',T1X+G8+12,T1Y+16,'T1 5');pin('T1_4','4',T1X+2*G8+12,T1Y+16,'T1 4');pin('T1_3','3',T1X+3*G8+12,T1Y+16,'T1 3');
+pin('T1_7','7',T1X+12,T1Y+72,'T1 7');pin('T1_8','8',T1X+G8+12,T1Y+72,'T1 8');pin('T1_1','1',T1X+2*G8+12,T1Y+72,'T1 1');pin('T1_2','2',T1X+3*G8+12,T1Y+72,'T1 2');
+
+const MC1X=320, MC1Y=ROW2Y;
+for(let i=1;i<=6;i++) pin('MC1_'+i,''+i,MC1X+(i-1)*G12+11,MC1Y+16,'MC1 '+i);
+for(let i=7;i<=12;i++) pin('MC1_'+i,''+i,MC1X+(i-7)*G12+11,MC1Y+64,'MC1 '+i);
+
+const MC2X=466, MC2Y=ROW2Y;
+for(let i=1;i<=6;i++) pin('MC2_'+i,''+i,MC2X+(i-1)*G12+11,MC2Y+16,'MC2 '+i);
+for(let i=7;i<=12;i++) pin('MC2_'+i,''+i,MC2X+(i-7)*G12+11,MC2Y+64,'MC2 '+i);
+
+// 하단 단자대
+const TB6X=100, TB6Y=675;
+for(let i=1;i<=10;i++) pin('TB6_'+i,''+i,TB6X+(i-1)*TG+12,TB6Y+18,'TB6 '+i);
+for(let i=11;i<=20;i++) pin('TB6_'+i,''+i,TB6X+260+(i-11)*TG+12,TB6Y+18,'TB6 '+i);
+
+const boxes=[
+  {l:'TB5 (10P+10P)',x:TB5X,y:TB5Y,w:500,h:34,rx:4,fill:'#ddd',s:'#888',tb:true},
+  {l:'F',x:FX,y:FY,w:60,h:96,rx:5,fill:'#e8e8e8',s:'#555',cx:FX+30,cy:FY+48},
+  {l:'MCCB',x:MX,y:MY,w:78,h:70,rx:5,fill:'#e8e8e8',s:'#555',cx:MX+39,cy:MY+35},
+  {l:'EOCR',x:EX,y:EY,w:132,h:82,rx:5,fill:'#e8e8e8',s:'#555',cx:EX+66,cy:EY+41},
+  {l:'X2',x:X2X,y:X2Y,w:96,h:88,rx:5,fill:'#e8e8e8',s:'#555',cx:X2X+48,cy:X2Y+44},
+  {l:'X1',x:X1X,y:X1Y,w:96,h:88,rx:5,fill:'#e8e8e8',s:'#555',cx:X1X+48,cy:X1Y+44},
+  {l:'T2',x:T2X,y:T2Y,w:96,h:88,rx:5,fill:'#e8e8e8',s:'#555',cx:T2X+48,cy:T2Y+44},
+  {l:'T1',x:T1X,y:T1Y,w:96,h:88,rx:5,fill:'#e8e8e8',s:'#555',cx:T1X+48,cy:T1Y+44},
+  {l:'MC1',x:MC1X,y:MC1Y,w:132,h:82,rx:5,fill:'#e8e8e8',s:'#555',cx:MC1X+66,cy:MC1Y+41},
+  {l:'MC2',x:MC2X,y:MC2Y,w:132,h:82,rx:5,fill:'#e8e8e8',s:'#555',cx:MC2X+66,cy:MC2Y+41},
+  {l:'TB6 (10P+10P)',x:TB6X,y:TB6Y,w:500,h:34,rx:4,fill:'#ddd',s:'#888',tb:true},
+  {l:'',x:28,y:28,w:750,h:710,rx:8,fill:'rgba(0,0,0,0)',s:'#888',tb:true}
+];
+
+function draw(){
+  ctx.clearRect(0,0,PW,PH);
+  ctx.fillStyle='#b8b8b0'; ctx.fillRect(0,0,PW,PH);
+  
+  // 그리드
+  ctx.strokeStyle='rgba(0,0,0,0.05)'; ctx.lineWidth=0.5;
+  for(let x=0;x<PW;x+=20){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,PH);ctx.stroke();}
+  for(let y=0;y<PH;y+=20){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(PW,y);ctx.stroke();}
+
+  // 부품 박스
+  boxes.forEach(b=>{
+    ctx.fillStyle=b.fill; ctx.strokeStyle=b.s; ctx.lineWidth=1.8;
+    rrect(b.x,b.y,b.w,b.h,b.rx); ctx.fill(); ctx.stroke();
+    if(!b.l)return;
+    ctx.fillStyle='#111';
+    if(b.tb){ ctx.font='bold 11px sans-serif'; ctx.fillText(b.l,b.x+5,b.y+12); }
+    else { ctx.font='bold 14px sans-serif'; ctx.textAlign='center'; ctx.fillText(b.l,b.cx,b.cy+5); ctx.textAlign='left'; }
+  });
+
+  // 결선 그리기
+  wires.forEach((w,wi)=>{
+    const p1=pins.find(p=>p.id===w.from), p2=pins.find(p=>p.id===w.to);
+    if(!p1||!p2)return;
+    const pts=[{x:p1.x,y:p1.y}, ...w.pts, {x:p2.x,y:p2.y}];
+    const isSel=(wi===selWire);
+
+    if(isSel){
+      ctx.strokeStyle='rgba(255,200,0,0.5)'; ctx.lineWidth=8; ctx.lineJoin='round';
+      ctx.beginPath(); ctx.moveTo(pts[0].x,pts[0].y);
+      for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i].x,pts[i].y);
+      ctx.stroke();
+    }
+    
+    ctx.strokeStyle=w.color; ctx.lineWidth=isSel?2.5:1.6; ctx.lineJoin='round'; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(pts[0].x,pts[0].y);
+    for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i].x,pts[i].y);
+    ctx.stroke();
+
+    if(isSel){
+      w.pts.forEach(pt=>{
+        ctx.beginPath(); ctx.arc(pt.x,pt.y,5,0,Math.PI*2);
+        ctx.fillStyle='#ff8c00'; ctx.fill(); ctx.strokeStyle='#fff'; ctx.stroke();
+      });
+    }
+  });
+
+  // 작성 중인 선
+  if(selPin && mode==='wire'){
+    const pts=[{x:selPin.x,y:selPin.y}, ...drawingPts, mousePos];
+    ctx.strokeStyle=document.getElementById('colorSel').value; ctx.lineWidth=1.5; ctx.setLineDash([5,3]);
+    ctx.beginPath(); ctx.moveTo(pts[0].x,pts[0].y);
+    for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i].x,pts[i].y);
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // 핀
+  pins.forEach(p=>{
+    const isSel2=selPin&&selPin.id===p.id;
+    ctx.beginPath(); ctx.arc(p.x,p.y,isSel2?8:5,0,Math.PI*2);
+    ctx.fillStyle=isSel2?'#ff6600':'#444'; ctx.fill();
+    ctx.strokeStyle='#fff'; ctx.lineWidth=1.2; ctx.stroke();
+    ctx.fillStyle='#111'; ctx.font='bold 9px sans-serif'; ctx.textAlign='center';
+    ctx.fillText(p.label,p.x,p.y+16);
+  });
+}
+
+function rrect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.arcTo(x+w,y,x+w,y+r,r);ctx.lineTo(x+w,y+h-r);ctx.arcTo(x+w,y+h,x+w-r,y+h,r);ctx.lineTo(x+r,y+h);ctx.arcTo(x,y+h,x,y+h-r,r);ctx.lineTo(x,y+r);ctx.arcTo(x,y,x+r,y,r);ctx.closePath();}
+function canvasXY(e){const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*(PW/r.width),y:(e.clientY-r.top)*(PH/r.height)};}
+function nearPin(cx,cy){return pins.find(p=>Math.hypot(p.x-cx,p.y-cy)<13);}
+function nearWpt(cx,cy){for(let wi=0;wi<wires.length;wi++)for(let pi=0;pi<wires[wi].pts.length;pi++){if(Math.hypot(wires[wi].pts[pi].x-cx,wires[wi].pts[pi].y-cy)<10)return{wi,pi};}return null;}
+function nearWire(cx,cy){for(let wi=0;wi<wires.length;wi++){const w=wires[wi],p1=pins.find(p=>p.id===w.from),p2=pins.find(p=>p.id===w.to);const pts=[{x:p1.x,y:p1.y},...w.pts,{x:p2.x,y:p2.y}];for(let i=0;i<pts.length-1;i++){if(dSeg(cx,cy,pts[i].x,pts[i].y,pts[i+1].x,pts[i+1].y)<8)return wi;} }return -1;}
+function dSeg(px,py,ax,ay,bx,by){const dx=bx-ax,dy=by-ay;if(!dx&&!dy)return Math.hypot(px-ax,py-ay);const t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy)));return Math.hypot(px-(ax+t*dx),py-(ay+t*dy));}
+
+canvas.addEventListener('mousemove',e=>{
+  const{x,y}=canvasXY(e); mousePos={x,y};
+  if(dragPt){ wires[dragPt.wi].pts[dragPt.pi]={x,y}; draw(); return; }
+  if(mode==='wire'&&selPin)draw();
+  canvas.style.cursor=nearPin(x,y)?'pointer':(mode==='move'&&nearWpt(x,y))?'grab':'crosshair';
+});
+
+canvas.addEventListener('mousedown',e=>{
+  if(mode!=='move')return;
+  const{x,y}=canvasXY(e);
+  const nw=nearWpt(x,y);
+  if(nw){ dragPt=nw; selWire=nw.wi; refreshWireList(); }
+  else { selWire=nearWire(x,y); refreshWireList(); draw(); }
+});
+
+window.addEventListener('mouseup',()=>{dragPt=null;});
+
+canvas.addEventListener('click',e=>{
+  if(dragPt || mode==='move')return;
+  const{x,y}=canvasXY(e);
+  const hit=nearPin(x,y);
+  if(!selPin){
+    if(hit){ selPin=hit; drawingPts=[]; setStatus('출발: '+hit.id,''); draw(); }
+  } else {
+    if(hit){
+      if(hit.id!==selPin.id){
+        wires.push({from:selPin.id,to:hit.id,pts:[...drawingPts],color:document.getElementById('colorSel').value});
+        setStatus('연결: '+selPin.id+'↔'+hit.id,'ok');
+      }
+      selPin=null; drawingPts=[]; refreshWireList(); draw();
+    } else {
+      drawingPts.push({x,y}); draw();
+    }
+  }
+});
+
+function setMode(m){mode=m; selPin=null; drawingPts=[]; document.getElementById('modeWire').className=m==='wire'?'active':''; document.getElementById('modeMove').className=m==='move'?'active':'';}
+function setStatus(m,c){const s=document.getElementById('status');s.textContent=m;s.className=c;}
+function refreshWireList(){
+  const el=document.getElementById('wireList');
+  if(!wires.length){el.innerHTML='<span style="color:#bbb">없음</span>';return;}
+  el.innerHTML=wires.map((w,i)=>'<div class="witem'+(i===selWire?' wsel':'')+'" onclick="selWire='+i+';draw();"><span style="color:'+w.color+'">■</span> '+w.from+'↔'+w.to+'<span class="wdel" onclick="wires.splice('+i+',1);refreshWireList();draw();">✕</span></div>').join('');
+}
+function undoWire(){if(selPin&&drawingPts.length)drawingPts.pop();else wires.pop();refreshWireList();draw();}
+function clearAll(){if(confirm('전체 삭제?')){wires=[];refreshWireList();draw();}}
+function checkCircuit(){alert('현재 결선 수: '+wires.length+'개');}
+
+function saveAnswer(){
+  const data={file:document.title,connections:wires.map(w=>({a:w.from,b:w.to}))};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='14번_정답.json'; a.click();
+}
+
+function loadAnswer(input){
+  const reader=new FileReader();
+  reader.onload=e=>{
+    const res=JSON.parse(e.target.result);
+    alert('정답 데이터 '+res.connections.length+'개 로드됨');
+    // 채점 로직 등 추가 가능
+  };
+  reader.readAsText(input.files[0]);
+}
+
+draw();
+</script>
+</body>
+</html>
